@@ -1,10 +1,10 @@
 {
   "schema": "fiber-ast-lint/censo/1",
   "instrument": "fiber-ast-lint",
-  "instrument_version": "0.6.1",
-  "measured_at": "2026-11-28",
-  "interpreter": "CPython 3.12.13",
-  "method": "PyPI wheel downloaded, SHA-256 checked against PyPI's own digest, unzipped, and the subtree named in `scope` analysed. No install, no site-packages, no network during analysis.",
+  "instrument_version": "0.7.0",
+  "measured_at": "2026-11-29",
+  "interpreter": "CPython 3.13.14",
+  "method": "PyPI wheel downloaded, SHA-256 checked against PyPI's own digest, unzipped, and the subtree named in `scope` analysed. No install, no site-packages, no network during analysis. Re-measured 2026-11-29 on CPython 3.13.14 with `instrument_version` 0.7.0: every one of the thirteen rows came back identical to the 2026-11-28 reading taken on CPython 3.12.13, so no cell here is a reading of the interpreter that walked it.",
   "reproduce": "for each corpus: download <artifact>, check sha256, unzip, then run `fiber-ast-lint <unzipped>/<scope> --json` and compare the six fields.",
   "out_of_sample": {
     "rule": "the other analyzers of the ecosystem the seven rows already sample, at their latest PyPI release on 2026-11-25, chosen without reading their code. Densest available population on purpose: it measures precision of the verdicts, not recall.",

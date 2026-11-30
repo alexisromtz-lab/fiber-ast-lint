@@ -62,20 +62,21 @@ Two consequences this tool implements instead of mentioning:
 measured, not `main` — a moving branch makes two runs of the same command different instruments.
 
 ```console
-uvx --from git+https://github.com/alexisromtz-lab/fiber-ast-lint@v0.6.1 fiber-ast-lint [ruta]
+uvx --from git+https://github.com/alexisromtz-lab/fiber-ast-lint@v0.7.0 fiber-ast-lint [ruta]
 ```
 
-Measured 2026-11-26: **11.2 s cold**, **5.5 s warm** — the first run pays the build. Measured
-2026-11-28 from `/` under `env -i` against `@v0.6.1`: builds, installs, audits, and the payload
-declares the interpreter it used (`3.14.0` on that run). Nothing in the invocation depends on the
-working directory or on anything outside the target.
+Measured 2026-11-26 on the tag that line named then (`v0.6.1`): **11.2 s cold**, **5.5 s warm** —
+the first run pays the build. Measured 2026-11-28 from `/` under `env -i` on that same tag: builds,
+installs, audits, and the payload declares the interpreter it used (`3.14.0` on that run). Both
+numbers are a property of the invocation and of `dependencies = []`, not of the version; nothing in
+it depends on the working directory or on anything outside the target.
 
 `pip install fiber-ast-lint` is the short form and it works **once that name is published on
 PyPI**; today the name does not resolve, so the `uvx` line above is the one that runs. To install
 from the tree instead:
 
 ```console
-pip install git+https://github.com/alexisromtz-lab/fiber-ast-lint@v0.6.1
+pip install git+https://github.com/alexisromtz-lab/fiber-ast-lint@v0.7.0
 ```
 
 Python ≥ 3.11, zero runtime dependencies (stdlib `ast` only).
@@ -88,7 +89,18 @@ answer — `0` nothing to review, `1` candidates with their `archivo:línea`, `2
 analysed — and the run touches neither the network nor the working directory.
 
 ```yaml
-- run: uvx --from git+https://github.com/alexisromtz-lab/fiber-ast-lint@v0.6.1 fiber-ast-lint src --json
+- uses: alexisromtz-lab/fiber-ast-lint@v0.7.0
+  with:
+    ruta: src
+```
+
+That is `action.yml`, a composite that runs `uvx` over its own tag: the step executes the instrument
+it names, and installs nothing into the runner. Its inputs are `ruta` (default `.`), `argumentos`
+(default `--json`) and `version` (default `v0.7.0`, and `tests/test_action.py` fails if the two
+diverge). Without the action, the same run in one line:
+
+```console
+uvx --from git+https://github.com/alexisromtz-lab/fiber-ast-lint@v0.7.0 fiber-ast-lint src --json
 ```
 
 A non-zero code fails the step, so the choice is yours and worth making explicitly: read the JSON
@@ -142,6 +154,65 @@ payload, and `tests/test_censo.py` re-derives the four census surfaces from the 
 believing them: `certifica` is `stores > 0`, `rc_certificado` is `2` exactly when the universe is
 empty, `reconciles` holds on every row (`0 = 0` included), and `rc` is `1` iff there is at least one
 candidate — a code the linter earned, never a code a receipt may publish.
+
+## The census carries its own denominator
+
+`analizar()` walks a tree and skips the segments it was told to skip (`.venv`, `build`,
+`node_modules`, …). Until `0.7.0` it skipped them with a `continue` and counted nothing, so a tree
+whose only Python lived under one of those segments produced a census with no population and a
+sentence that was false about the tree. Measured 2026-11-29 on `/tmp/sonda-omitidos` — two modules
+that both write `acc[a[0]]`, one under `.venv/lib/`, one under `build/`:
+
+| run | what the reader saw | rc |
+|---|---|---|
+| `v0.6.1` (old code, `git archive` of the tag) | `CENSO archivos=0 fallas=0 for_medidos=0` … `UNIVERSO VACIO: sin modulos .py bajo /tmp/sonda-omitidos` | `2` |
+| `v0.7.0` (this tree) | `CENSO archivos=0 fallas=0 for_medidos=0 omitidos=2` … `UNIVERSO VACIO: 0 medidos de 2 .py bajo /tmp/sonda-omitidos (omitidos por filtro: .venv=1, build=1)` | `2` |
+
+Both runs answer `2`: an empty measured universe is never `0`, and that half was already right. What
+changed is what the number is a number *about*. `archivos=0` over a tree with two `.py` reads as
+"there is nothing here"; it meant "the filter ate the population". The second run says so, and
+`find /tmp/sonda-omitidos -name '*.py' | wc -l` — a reader with no relationship to this instrument —
+prints the `2` the instrument now quotes back.
+
+The denominator travels in three places, and the legacy key is not renamed:
+
+| surface | before | after |
+|---|---|---|
+| `CENSO` line | `archivos=0 fallas=0 for_medidos=0` | `… for_medidos=0 omitidos=2` |
+| `--json` | `archivos` (measured only) | `archivos_medidos`, `archivos_omitidos`, `omitidos_por` — `archivos` unchanged beside them |
+| `stderr` on code `2` | `sin modulos .py bajo <raiz>` | `0 medidos de N .py bajo <raiz> (omitidos por filtro: k=v, …)` |
+
+Two rules hold beside it. A file **named on the command line** is analysed even if its path matches
+an ignored segment — a filter decides what a walk discovers, not what an operator asked for; that
+run prints `CENSO archivos=1 … omitidos=0` and the candidate. And the denominator does not invent
+omissions: over a tree with nothing ignored, `archivos_omitidos` is `0` and no filter is named.
+
+The count lives in `cli.py` and not in `detect.py`, and that is a measured choice rather than a
+stylistic one: the batch receipts congeal the detector by `sha256` (`recibo-lote25-20261127.json`
+pins the file it measured), so a bookkeeping counter does not get to move the artifact that proves
+the detector did not change. `_omitidos()` reads the detector's own `_fuentes()` and `IGNORADOS`, so the
+two walks cannot disagree about which file exists or which segment drops it: the rule has one
+source, read in two places.
+
+`tests/test_denominador.py` is this section's reader: six tests, and deleting the counting line in
+`cli.py` makes three of them fail, and dropping `fallas` from the report makes two fail with
+`KeyError`. What it buys is narrow and worth saying plainly — the instrument
+did not become better at finding defects, it became unable to report a population it had chosen not
+to look at.
+
+The three surfaces close with a fourth number. `fallas` is what the reader could not parse, and
+without it the columns do not sum: `free-claude-code` is `295` measured plus `3 589` omitted — `3 884`
+— against `3 890` `.py` in the tree, so six modules were in neither column. The reader that does not
+lie about it is `find`, and the identity is a test:
+
+```
+find <tree> -name '*.py' | wc -l  ==  archivos_medidos + archivos_omitidos + fallas
+```
+
+Measured 2026-11-29 over twelve published wheels and three checkouts, with 15 of the 45 candidates
+adjudicated one by one: [`evidencia/oraculo_fiber_20261129.md`](evidencia/oraculo_fiber_20261129.md).
+The six repositories the oracle plan named are `NO_MEDIDO` there, next to the four `curl` probes that
+measured why — a link at 0,4 KB/s is a cause, not a zero.
 
 ## What it classifies
 
@@ -2049,7 +2120,7 @@ repository in about 54 s, which is the intended use.
 ```yaml
 repos:
   - repo: https://github.com/alexisromtz-lab/fiber-ast-lint
-    rev: v0.6.1
+    rev: v0.7.0
     hooks:
       - id: fiber-ast-lint
 ```
@@ -2329,6 +2400,32 @@ receipt's number; the payload gains `abiertas` (how many rows the cause left ope
 `rc_decidido`. On the same nine lines: `1` without the flag, `0` with it. On `smolagents@474bb331`:
 `1` both ways, because its six rows are all `NO_MEDIDO` — the flag removes false reds, not
 abstentions.
+
+`0.7.0` publishes the denominator of the walk and ships the action. `analizar()` skipped the segments
+in `IGNORADOS` with a bare `continue`, so a tree whose only Python sat under `.venv/` or `build/`
+produced `archivos=0` and a code `2` whose sentence — `sin modulos .py bajo <raiz>` — was false about
+the tree it had just walked: two `.py` were there, and one of them stored under a lossy key. The
+denominator now travels in the census (`omitidos=`), in `--json` (`archivos_medidos`,
+`archivos_omitidos`, `omitidos_por`) and in the code-`2` sentence, while `archivos` keeps its old
+meaning so no consumer's number moves. The count is taken in `cli.py` over the detector's own
+`_fuentes()` and `IGNORADOS`, because `detect.py` is the file the batch receipts congeal by
+`sha256`: a counter is bookkeeping, and bookkeeping does not get to move the artifact that proves
+the detector did not change. The section above carries the before/after transcript on one tree, and
+`tests/test_denominador.py` is its falsifier: deleting the counting line in `cli.py` fails three of
+its five tests.
+
+The census was **re-earned against the new binary**, not re-stamped: twelve artifacts re-downloaded
+with each SHA-256 checked against both the pin and PyPI's own digest, thirteen rows re-analysed, and
+`REPLAY IDENTICO · 13 filas · instrumento 0.7.0` (RC 0) — every cell identical, `totals_seven`
+unchanged, `measured_at` 2026-11-29 on CPython 3.13.14. Those same rows came back identical to the
+2026-11-28 reading taken on CPython 3.12.13, which is the only sense in which this census is about an
+interpreter: none of its cells is a reading of the one that walked it.
+
+`action.yml` is a composite that runs `uvx` over this repository's own tag, so the step executes the
+instrument it names and installs nothing into the runner — no second copy of the binary can win the
+`PATH`. `tests/test_action.py` holds its pin to `__version__`, refuses `pip install` in the file, and
+requires the three inputs to reach the shell through the environment: `${{ inputs.* }}` interpolated
+inside `run:` is the documented injection path, and a path with a `;` in it is data, not a command.
 
 ## License
 
