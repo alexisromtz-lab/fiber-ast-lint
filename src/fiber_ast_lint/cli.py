@@ -19,11 +19,16 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+from collections import Counter
+from pathlib import Path
 
 from . import __version__, graph
 from .adjudicador_ast import SIN_CAUSA
 from .causa import ADJUDICADOR, INTERPRETE, REFUTADAS, causas
-from .detect import RC_CANDIDATO, RC_CONSERVACION, RC_OK, RC_VACIO, Analisis, analizar
+from .detect import (
+    IGNORADOS, RC_CANDIDATO, RC_CONSERVACION, RC_OK, RC_VACIO, Analisis,
+    _fuentes, analizar,
+)
 from .rc import combinar_rc
 
 
@@ -37,8 +42,35 @@ def _fila(loc, causa: str = "") -> str:
             f"fn={nombre}{pub}{caus}  {loc.clave}{extra}")
 
 
+def _omitidos(raiz: str) -> tuple[int, dict[str, int]]:
+    """``(omitidos, por_segmento)``: la mitad del universo que el filtro tira.
+
+    Se cuenta aquí y no dentro del detector por una razón medida: ``detect.py``
+    es el artefacto que los recibos de lote congelan por ``sha256``, y moverlo
+    rompe la serie que prueba que el detector no cambió. Esto es contabilidad,
+    no una decisión del detector.
+
+    La regla no se copia: ``_fuentes`` e ``IGNORADOS`` son las del detector, así
+    que las dos vistas no pueden discrepar sobre qué fichero existe ni sobre qué
+    segmento lo tira.
+
+    ``Counter`` y no ``dict.get(segmento, 0) + 1``: el cero por defecto de un
+    contador es el mismo cero que la compuerta de ceros implícitos persigue, y
+    esta fila no necesita una excepción en su lista de permitidos para sumar.
+    """
+    base, fuentes = _fuentes(Path(raiz))
+    por: Counter[str] = Counter()
+    for p in fuentes:
+        relp = p.relative_to(base)
+        filtro = next((part for part in relp.parts if part in IGNORADOS), None)
+        if filtro is not None:
+            por[filtro] += 1
+    return sum(por.values()), dict(por)
+
+
 def construir(raiz: str, interproc: bool = True) -> dict:
     a = analizar(raiz)
+    omitidos, por_omitido = _omitidos(raiz)
     caus = causas(raiz, a.loci)
     claves = {graph.clave_de(loc.rel, loc.qn or loc.fn)
               for loc in a.candidatos if (loc.qn or loc.fn)}
@@ -52,6 +84,8 @@ def construir(raiz: str, interproc: bool = True) -> dict:
     return {
         "raiz": a.raiz,
         "archivos": a.archivos,
+        "omitidos": omitidos,
+        "omitidos_por": por_omitido,
         "fallas": a.fallas,
         "for_medidos": a.for_medidos,
         "almacenes": a.almacenes,
@@ -124,6 +158,8 @@ def _payload(r: dict) -> dict:
         "instrument": "fiber-ast-lint", "instrument_version": __version__,
         "adjudicador": ADJUDICADOR, "interprete": INTERPRETE,
         "raiz": r["raiz"], "archivos": r["archivos"], "fallas": r["fallas"],
+        "archivos_medidos": r["archivos"], "archivos_omitidos": r["omitidos"],
+        "omitidos_por": dict(sorted(r["omitidos_por"].items())),
         "for_medidos": r["for_medidos"], "almacenes": r["almacenes"],
         "pierde": r["pierde"], "guardadas": r["guardadas"],
         "acumulacion": r["acumulacion"], "posicional": r["posicional"],
@@ -147,7 +183,8 @@ def _informe(r: dict, solo_candidatos: bool) -> None:
         if solo_candidatos and not loc.candidato:
             continue
         print(_fila(loc, r["causas"].get((loc.rel, loc.linea), "")))
-    print(f"CENSO archivos={a.archivos} fallas={a.fallas} for_medidos={a.for_medidos}")
+    print(f"CENSO archivos={a.archivos} fallas={a.fallas} for_medidos={a.for_medidos}"
+          f" omitidos={r['omitidos']}")
     print(f"CONSERVACION almacenes={a.almacenes} == pierde={a.pierde} + guardadas={a.guardadas}"
           f" + acumulacion={a.acumulacion} + posicional={a.posicional}"
           f" + cardinal_sin_medir={a.sin_len}")
@@ -165,6 +202,17 @@ def _informe(r: dict, solo_candidatos: bool) -> None:
     for clave, lista in sorted(c.exactos.items()):
         for x in lista[:3]:
             print(f"  consumidor {x}")
+
+
+def _vacio(a: Analisis, omitidos: int, por_omitido: dict[str, int]) -> str:
+    """The empty universe, named. A filter that swallowed the population is not
+    an empty population, and the message may not say there were no modules when
+    there were: ``omitidos`` is the half that makes the sentence true."""
+    if not omitidos:
+        return f"UNIVERSO VACIO: sin modulos .py bajo {a.raiz}"
+    detalle = ", ".join(f"{k}={v}" for k, v in sorted(por_omitido.items()))
+    return (f"UNIVERSO VACIO: 0 medidos de {omitidos} .py bajo {a.raiz}"
+            f" (omitidos por filtro: {detalle})")
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -189,7 +237,7 @@ def main(argv: list[str] | None = None) -> int:
             for e in a.errores:
                 print(f"FALLA ANALISIS {e}", file=sys.stderr)
         if not a.archivos and not a.fallas and not args.quiet:
-            print(f"UNIVERSO VACIO: sin modulos .py bajo {a.raiz}", file=sys.stderr)
+            print(_vacio(a, r["omitidos"], r["omitidos_por"]), file=sys.stderr)
         if not a.fallas and a.archivos and not a.reconcilia():
             print(f"INSTRUMENTO NO RECONCILIA en {a.raiz}:"
                   f" el censo de descartes no cuadra", file=sys.stderr)

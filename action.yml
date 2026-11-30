@@ -1,0 +1,35 @@
+# Composite, not Docker: the run is `uvx` over the tag, so the instrument the step
+# executes is the tag the step names. Nothing is installed into the runner image and
+# no second copy of the binary can drift from the pin.
+name: fiber-ast-lint
+description: Names loops that store into a container under a lossy key projection, and exits non-zero when it does.
+branding:
+  icon: search
+  color: purple
+
+inputs:
+  ruta:
+    description: Paths to analyse, space separated. A file named here is analysed even if its path matches an ignored segment.
+    required: false
+    default: .
+  argumentos:
+    description: Flags passed through to the binary. `--json` keeps the receipt; `-q` prints only the code.
+    required: false
+    default: --json
+  version:
+    description: Tag of this repository to run. The pin is the instrument; keep it equal to the release you measured.
+    required: false
+    default: v0.7.0
+
+runs:
+  using: composite
+  steps:
+    - uses: astral-sh/setup-uv@v6
+    # The inputs reach the shell through the environment, never through `${{ }}`
+    # interpolation: a path with a `;` in it is data, not a command.
+    - shell: bash
+      env:
+        RUTA: ${{ inputs.ruta }}
+        ARGS: ${{ inputs.argumentos }}
+        TAG: ${{ inputs.version }}
+      run: uvx --from "git+https://github.com/alexisromtz-lab/fiber-ast-lint@${TAG}" fiber-ast-lint ${RUTA} ${ARGS}
